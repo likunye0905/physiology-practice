@@ -88,12 +88,14 @@ function saveWrong() {
   try { localStorage.setItem(storageKey,JSON.stringify(wrong)); }
   catch { storageNotice(); }
 }
-let practice={last:null,chapters:{}};
+let practice={last:null,lastRandom:false,chapters:{},random:{}};
 try {
   const saved=JSON.parse(localStorage.getItem(practiceKey) || 'null');
-  if (saved?.chapters && Number.isInteger(saved.last) && chapterQueues[saved.last]) practice=saved;
+  if (saved?.chapters && Number.isInteger(saved.last) && chapterQueues[saved.last]) {
+    practice={...practice,...saved};
+  }
 } catch { storageNotice(); }
-let view='practice', currentChapter=0, queue=[], index=0, selected=null;
+let view='practice', currentChapter=0, randomPractice=false, queue=[], index=0, selected=null;
 let practiceAnswers={};
 function fetchWrong() { return scored.filter(q => wrong[q.id]); }
 function startRetry(list) {
@@ -105,25 +107,48 @@ function savedAnswer(q) {
   if(choice===revealedAnswer) return choice;
   return Number.isInteger(choice) && choice>=0 && choice<q.options.length ? choice : null;
 }
-function openPractice(chapter, remember=true) {
-  const saved=practice.chapters[chapter];
-  view='practice'; currentChapter=chapter; queue=chapterQueues[chapter];
+function randomQueue(list, order) {
+  if (Array.isArray(order) && order.length===list.length) {
+    const remaining=new Set(list.map(q=>q.id));
+    if (order.every(id=>remaining.delete(id))) return order.map(id=>byId.get(id));
+  }
+  const shuffled=[...list];
+  for (let i=shuffled.length-1;i>0;i--) {
+    const j=Math.floor(Math.random()*(i+1));
+    [shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]];
+  }
+  return shuffled;
+}
+function openPractice(chapter, random=false, remember=true) {
+  const saved=(random?practice.random:practice.chapters)[chapter];
+  view='practice'; currentChapter=chapter; randomPractice=random;
+  const list=chapterQueues[chapter];
+  queue=random?randomQueue(list,saved?.order):list;
   index=Math.max(0,queue.findIndex(q=>q.id===saved?.question));
   practiceAnswers=saved?.answers || {};
   selected=savedAnswer(queue[index]);
   if(remember) savePractice();
   render();
 }
+function continuePractice(remember=true) {
+  openPractice(practice.last ?? 0,practice.lastRandom===true,remember);
+}
 function savePractice() {
   practice.last=currentChapter;
-  practice.chapters[currentChapter]={question:queue[index].id,answers:practiceAnswers};
+  practice.lastRandom=randomPractice;
+  const saved={question:queue[index].id,answers:practiceAnswers};
+  if(randomPractice) {
+    saved.order=queue.map(q=>q.id);
+    practice.random[currentChapter]=saved;
+  } else practice.chapters[currentChapter]=saved;
   try { localStorage.setItem(practiceKey,JSON.stringify(practice)); return true; }
   catch { storageNotice(); return false; }
 }
 function restartPractice() {
   if (Object.keys(practiceAnswers).length && !confirm('重新练习会清空这一栏的作答进度，错题集会保留。确定重新练习吗？')) return;
-  delete practice.chapters[currentChapter];
-  openPractice(currentChapter);
+  const records=randomPractice?practice.random:practice.chapters;
+  delete records[currentChapter];
+  openPractice(currentChapter,randomPractice);
 }
 function show(mode) {view=mode; render();}
 function move(delta) {
@@ -170,18 +195,25 @@ function navItem(parent,text,count,active,onClick) {
 function renderNav() {
   const c=$('chapters'), t=$('tools');
   c.replaceChildren(); t.replaceChildren();
-  navItem(c,'全部章节',scored.length,view==='practice' && !currentChapter,()=>openPractice(0));
+  navItem(c,'全部章节',scored.length,view==='practice' && !currentChapter,()=>openPractice(0,randomPractice));
   for(const ch of Object.keys(chapters).map(Number)) {
-    navItem(c,chapters[ch],chapterQueues[ch].length,view==='practice' && currentChapter===ch,()=>openPractice(ch));
+    navItem(c,chapters[ch],chapterQueues[ch].length,view==='practice' && currentChapter===ch,()=>openPractice(ch,randomPractice));
   }
-  if(practice.last!==null) navItem(t,'继续练习','',false,()=>{openPractice(practice.last); $('question-title')?.focus();});
+  if(practice.last!==null) navItem(t,'继续练习','',false,()=>{continuePractice(); $('question-title')?.focus();});
   navItem(t,'错题集',Object.keys(wrong).length,['wrong','retry'].includes(view),()=>show('wrong'));
   navItem(t,'待核题',pending.length,view==='review',()=>show('review'));
 }
 function renderQuiz(panel) {
   const q=queue[index];
   const meta=el('div','meta');
-  meta.append(el('span','pill',info(q)),el('span',null,(view==='retry'?'错题重练':'章节练习')+'　'+(index+1)+' / '+queue.length));
+  const mode=view==='retry'?'错题重练':randomPractice?'随机练习':'章节练习';
+  meta.append(el('span','pill',info(q)),el('span',null,mode+'　'+(index+1)+' / '+queue.length));
+  if (view==='practice') {
+    meta.append(button(randomPractice?'顺序刷题':'随机刷题',()=>{
+      openPractice(currentChapter,!randomPractice);
+      $('question-title')?.focus();
+    }));
+  }
   const progress=el('div','progress');
   progress.setAttribute('aria-hidden','true');
   const fill=el('span');fill.style.width=(100*(index+1)/queue.length)+'%';
@@ -243,7 +275,7 @@ function renderWrong(panel) {
   panel.append(el('h2',null,'错题集'),el('p','small intro','共 '+list.length+' 道。答对后会继续保留，随时可以再练。'));
   if (!list.length) {
     panel.append(el('p','empty','还没有错题。答错或直接看答案的题目会自动出现在这里。'),
-      button('去做题',()=>openPractice(practice.last ?? 0),'btn primary'));
+      button('去做题',()=>continuePractice(),'btn primary'));
     return;
   }
   const ctr=el('div','controls');ctr.append(button('重练全部错题',()=>startRetry(list),'btn primary'));
@@ -277,7 +309,7 @@ function render() {
   else renderQuiz(panel);
 }
 $('total').textContent='五章共 '+bank.length+' 道选择题 · '+scored.length+' 道即时判分 · '+pending.length+' 道待核';
-openPractice(practice.last ?? 0,false);
+continuePractice(false);
 </script>
 </body>
 </html>
