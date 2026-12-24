@@ -57,6 +57,7 @@ const chapters = {3:'血液',4:'血液循环',5:'呼吸',6:'消化和吸收',7:'
 const scored = bank.filter(q => q.answer);
 const pending = bank.filter(q => !q.answer);
 const letters = 'ABCDE';
+const revealedAnswer = 'revealed';
 const storageKey = 'physiology-practice-3-7-wrong-v1';
 const practiceKey = 'physiology-practice-3-7-progress-v1';
 const byId = new Map(scored.map(q => [q.id,q]));
@@ -101,6 +102,7 @@ function startRetry(list) {
 }
 function savedAnswer(q) {
   const choice=practiceAnswers[q.id];
+  if(choice===revealedAnswer) return choice;
   return Number.isInteger(choice) && choice>=0 && choice<q.options.length ? choice : null;
 }
 function openPractice(chapter, remember=true) {
@@ -144,15 +146,15 @@ function remove(id) {
   }
   render();
 }
-function answer(i) {
+function answer(choice) {
   const q=queue[index];
   if (!q || selected!==null) return;
-  selected=i;
+  selected=choice;
   if(view==='practice') {
-    practiceAnswers[q.id]=i;
+    practiceAnswers[q.id]=choice;
     savePractice();
   }
-  if(letters[i]!==q.answer) {
+  if(choice===revealedAnswer || letters[choice]!==q.answer) {
     wrong[q.id]=(wrong[q.id] || 0)+1;
     saveWrong();
   }
@@ -202,10 +204,11 @@ function renderQuiz(panel) {
   });
   panel.append(meta,progress,h,options);
   if(graded) {
-    const ok=selected===correctIndex;
-    const fb=el('section','feedback'+(ok?'':' bad'));
+    const ok=selected===correctIndex, revealed=selected===revealedAnswer;
+    const fb=el('section','feedback'+(ok || revealed?'':' bad'));
     fb.id='answer-feedback';fb.tabIndex=-1;fb.setAttribute('role','status');
-    fb.append(el('strong',null,ok?'答对了':wrong[q.id]?'答错了 · 已加入错题集':'答错了'));
+    const result=ok?'答对了':revealed?'已查看答案':'答错了';
+    fb.append(el('strong',null,result+(!ok && wrong[q.id]?' · 已记入错题集':'')));
     fb.append(el('p',null,(q.source==='原文档答案'?'正确答案':'参考答案')+'：'+q.answer+' · '+q.options[correctIndex]));
     if(q.explanation) fb.append(el('p',null,q.explanation));
     if(ok && wrong[q.id]) fb.append(el('p','small','这道题仍保留在错题集。'));
@@ -216,6 +219,7 @@ function renderQuiz(panel) {
   left.append(prev);
   if(view==='retry') left.append(button('返回错题集',()=>show('wrong')));
   if(wrong[q.id]) left.append(button('移出错题集',()=>remove(q.id),'btn del'));
+  if(!graded) right.append(button('看答案',()=>answer(revealedAnswer)));
   if(view==='practice') right.append(button('保存进度',()=>{
     if(savePractice()) $('practice-status').textContent='进度已保存，下次可继续练习。';
     renderNav();
@@ -226,7 +230,9 @@ function renderQuiz(panel) {
   if(view==='practice') {
     const saved=el('span',null,'练习进度自动保存');
     saved.id='practice-status'; saved.setAttribute('role','status');
-    const summary=el('p','small intro','已答 '+Object.keys(practiceAnswers).length+' / '+queue.length+' 道 · ');
+    const results=Object.values(practiceAnswers);
+    const reveals=results.filter(choice=>choice===revealedAnswer).length;
+    const summary=el('p','small intro','已答 '+(results.length-reveals)+' / '+queue.length+' 道'+(reveals?' · 看过答案 '+reveals+' 道':'')+' · ');
     summary.append(saved); panel.append(summary);
   }
 }
@@ -234,7 +240,7 @@ function renderWrong(panel) {
   const list=fetchWrong();
   panel.append(el('h2',null,'错题集'),el('p','small intro','共 '+list.length+' 道。答对后会继续保留，随时可以再练。'));
   if (!list.length) {
-    panel.append(el('p','empty','还没有错题。练习中选错的题目会自动出现在这里。'),
+    panel.append(el('p','empty','还没有错题。答错或直接看答案的题目会自动出现在这里。'),
       button('去做题',()=>openPractice(practice.last ?? 0),'btn primary'));
     return;
   }
@@ -242,7 +248,7 @@ function renderWrong(panel) {
   const rows=el('ul','list');
   for(const q of list) {
     const row=el('li','entry'), label=el('div'), actions=el('div','actions');
-    label.append(el('p','small',info(q)+' · 答错 '+wrong[q.id]+' 次'),el('h3',null,q.stem));
+    label.append(el('p','small',info(q)+' · 记入 '+wrong[q.id]+' 次'),el('h3',null,q.stem));
     actions.append(button('练这一题',()=>startRetry([q])),button('移出错题集',()=>remove(q.id),'btn del'));
     row.append(label,actions);rows.append(row);
   }
