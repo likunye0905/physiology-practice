@@ -43,7 +43,7 @@
   <main id="panel" class="panel" aria-label="练习区"></main>
 </div>
 <footer class="foot">
-  错题保存在当前浏览器。重练答对仍会保留，点「移出错题集」才会删除。
+  章节进度和错题保存在当前浏览器。错题重练答对仍会保留，点「移出错题集」才会删除。
   <details><summary>答案来源与题库说明</summary>
     <p>第五章和第七章沿用文档中的参考答案与解析；第三、四、六章为按教材知识补录的参考答案。待核题保留原题，不自动判分。消化第 48 题原资料未提供。</p>
     <p>部分校核参考：<a href="https://openstax.org/books/anatomy-and-physiology-2e/pages/18-3-erythrocytes">OpenStax：红细胞</a><a href="https://openstax.org/books/anatomy-and-physiology/pages/19-3-cardiac-cycle">OpenStax：心动周期</a><a href="https://pharm.suda.edu.cn/pharm_bkjx/24908/list.htm">苏州大学：消化生理</a></p>
@@ -58,7 +58,10 @@ const scored = bank.filter(q => q.answer);
 const pending = bank.filter(q => !q.answer);
 const letters = 'ABCDE';
 const storageKey = 'physiology-practice-3-7-wrong-v1';
+const practiceKey = 'physiology-practice-3-7-progress-v1';
 const byId = new Map(scored.map(q => [q.id,q]));
+const chapterQueues = {0:scored};
+for (const ch of Object.keys(chapters)) chapterQueues[ch]=scored.filter(q=>q.chapter===Number(ch));
 const $ = id => document.getElementById(id);
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -73,7 +76,7 @@ function button(text, fn, cls='btn') {
 }
 function storageNotice() {
   $('notice').hidden=false;
-  $('notice').textContent='浏览器未允许本地保存。关闭或刷新页面前，请先保留当前页面上的错题记录。';
+  $('notice').textContent='浏览器未能读取或保存本地记录，关闭页面前请留意当前进度和错题。';
 }
 let wrong = {};
 try {
@@ -84,17 +87,50 @@ function saveWrong() {
   try { localStorage.setItem(storageKey,JSON.stringify(wrong)); }
   catch { storageNotice(); }
 }
+let practice={last:null,chapters:{}};
+try {
+  const saved=JSON.parse(localStorage.getItem(practiceKey) || 'null');
+  if (saved?.chapters && Number.isInteger(saved.last) && chapterQueues[saved.last]) practice=saved;
+} catch { storageNotice(); }
 let view='practice', currentChapter=0, queue=[], index=0, selected=null;
+let practiceAnswers={};
 function fetchWrong() { return scored.filter(q => wrong[q.id]); }
-function start(list, mode='practice', chapter=0) {
-  view=mode; currentChapter=chapter; queue=list; index=0; selected=null;
+function startRetry(list) {
+  view='retry'; queue=list; index=0; selected=null;
   render();
+}
+function savedAnswer(q) {
+  const choice=practiceAnswers[q.id];
+  return Number.isInteger(choice) && choice>=0 && choice<q.options.length ? choice : null;
+}
+function openPractice(chapter, remember=true) {
+  const saved=practice.chapters[chapter];
+  view='practice'; currentChapter=chapter; queue=chapterQueues[chapter];
+  index=Math.max(0,queue.findIndex(q=>q.id===saved?.question));
+  practiceAnswers=saved?.answers || {};
+  selected=savedAnswer(queue[index]);
+  if(remember) savePractice();
+  render();
+}
+function savePractice() {
+  practice.last=currentChapter;
+  practice.chapters[currentChapter]={question:queue[index].id,answers:practiceAnswers};
+  try { localStorage.setItem(practiceKey,JSON.stringify(practice)); return true; }
+  catch { storageNotice(); return false; }
+}
+function restartPractice() {
+  if (Object.keys(practiceAnswers).length && !confirm('重新练习会清空这一栏的作答进度，错题集会保留。确定重新练习吗？')) return;
+  delete practice.chapters[currentChapter];
+  openPractice(currentChapter);
 }
 function show(mode) {view=mode; render();}
 function move(delta) {
   const next=index+delta;
   if (next>=0 && next<queue.length) {
-    index=next; selected=null; render();
+    index=next;
+    selected=view==='practice'?savedAnswer(queue[index]):null;
+    if(view==='practice') savePractice();
+    render();
     $('question-title')?.focus();
   }
 }
@@ -112,6 +148,10 @@ function answer(i) {
   const q=queue[index];
   if (!q || selected!==null) return;
   selected=i;
+  if(view==='practice') {
+    practiceAnswers[q.id]=i;
+    savePractice();
+  }
   if(letters[i]!==q.answer) {
     wrong[q.id]=(wrong[q.id] || 0)+1;
     saveWrong();
@@ -128,11 +168,11 @@ function navItem(parent,text,count,active,onClick) {
 function renderNav() {
   const c=$('chapters'), t=$('tools');
   c.replaceChildren(); t.replaceChildren();
-  navItem(c,'全部章节',scored.length,view==='practice' && !currentChapter,()=>start(scored));
+  navItem(c,'全部章节',scored.length,view==='practice' && !currentChapter,()=>openPractice(0));
   for(const ch of Object.keys(chapters).map(Number)) {
-    const list=scored.filter(q=>q.chapter===ch);
-    navItem(c,chapters[ch],list.length,view==='practice' && currentChapter===ch,()=>start(list,'practice',ch));
+    navItem(c,chapters[ch],chapterQueues[ch].length,view==='practice' && currentChapter===ch,()=>openPractice(ch));
   }
+  if(practice.last!==null) navItem(t,'继续练习','',false,()=>{openPractice(practice.last); $('question-title')?.focus();});
   navItem(t,'错题集',Object.keys(wrong).length,['wrong','retry'].includes(view),()=>show('wrong'));
   navItem(t,'待核题',pending.length,view==='review',()=>show('review'));
 }
@@ -165,7 +205,7 @@ function renderQuiz(panel) {
     const ok=selected===correctIndex;
     const fb=el('section','feedback'+(ok?'':' bad'));
     fb.id='answer-feedback';fb.tabIndex=-1;fb.setAttribute('role','status');
-    fb.append(el('strong',null,ok?'答对了':'答错了 · 已加入错题集'));
+    fb.append(el('strong',null,ok?'答对了':wrong[q.id]?'答错了 · 已加入错题集':'答错了'));
     fb.append(el('p',null,(q.source==='原文档答案'?'正确答案':'参考答案')+'：'+q.answer+' · '+q.options[correctIndex]));
     if(q.explanation) fb.append(el('p',null,q.explanation));
     if(ok && wrong[q.id]) fb.append(el('p','small','这道题仍保留在错题集。'));
@@ -176,24 +216,34 @@ function renderQuiz(panel) {
   left.append(prev);
   if(view==='retry') left.append(button('返回错题集',()=>show('wrong')));
   if(wrong[q.id]) left.append(button('移出错题集',()=>remove(q.id),'btn del'));
+  if(view==='practice') right.append(button('保存进度',()=>{
+    if(savePractice()) $('practice-status').textContent='进度已保存，下次可继续练习。';
+    renderNav();
+  }));
   if(index+1<queue.length) right.append(button('下一题 →',()=>move(1),'btn primary'));
-  else right.append(button('重新练习',()=>start(queue,view,currentChapter),'btn primary'));
+  else right.append(button('重新练习',()=>view==='practice'?restartPractice():startRetry(queue),'btn primary'));
   controls.append(left,right);panel.append(controls);
+  if(view==='practice') {
+    const saved=el('span',null,'练习进度自动保存');
+    saved.id='practice-status'; saved.setAttribute('role','status');
+    const summary=el('p','small intro','已答 '+Object.keys(practiceAnswers).length+' / '+queue.length+' 道 · ');
+    summary.append(saved); panel.append(summary);
+  }
 }
 function renderWrong(panel) {
   const list=fetchWrong();
   panel.append(el('h2',null,'错题集'),el('p','small intro','共 '+list.length+' 道。答对后会继续保留，随时可以再练。'));
   if (!list.length) {
     panel.append(el('p','empty','还没有错题。练习中选错的题目会自动出现在这里。'),
-      button('去做题',()=>start(scored),'btn primary'));
+      button('去做题',()=>openPractice(practice.last ?? 0),'btn primary'));
     return;
   }
-  const ctr=el('div','controls');ctr.append(button('重练全部错题',()=>start(list,'retry'),'btn primary'));
+  const ctr=el('div','controls');ctr.append(button('重练全部错题',()=>startRetry(list),'btn primary'));
   const rows=el('ul','list');
   for(const q of list) {
     const row=el('li','entry'), label=el('div'), actions=el('div','actions');
     label.append(el('p','small',info(q)+' · 答错 '+wrong[q.id]+' 次'),el('h3',null,q.stem));
-    actions.append(button('练这一题',()=>start([q],'retry')),button('移出错题集',()=>remove(q.id),'btn del'));
+    actions.append(button('练这一题',()=>startRetry([q])),button('移出错题集',()=>remove(q.id),'btn del'));
     row.append(label,actions);rows.append(row);
   }
   panel.append(ctr,rows);
@@ -219,7 +269,7 @@ function render() {
   else renderQuiz(panel);
 }
 $('total').textContent='五章共 '+bank.length+' 道选择题 · '+scored.length+' 道即时判分 · '+pending.length+' 道待核';
-start(scored);
+openPractice(practice.last ?? 0,false);
 </script>
 </body>
 </html>
