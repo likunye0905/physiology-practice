@@ -16,6 +16,7 @@
 .feedback{margin-top:14px;border:1px solid #b9d5bf;background:#f1f8f0;padding:10px 13px;border-radius:12px;outline-offset:3px}.feedback.bad{background:var(--rose);border-color:#eac2bd}.feedback p{margin-top:3px;font-size:.9rem}.feedback .small{font-size:.8rem;color:var(--muted)}.controls{display:flex;gap:9px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:20px}.actions{display:flex;flex-wrap:wrap;gap:8px}
 .btn{border-radius:10px;padding:7px 13px;font-weight:700;font-size:.88rem;border:1px solid var(--line);background:#fff;min-height:40px}.btn:hover:not(:disabled){background:#edf5ee}.btn.primary{background:var(--pine);color:white;border-color:var(--pine)}.btn.primary:hover:not(:disabled){background:#154b3b}.btn:disabled{opacity:.5}.btn.del{color:var(--red)}.small{color:var(--muted);font-size:.86rem}.intro{margin-top:4px}.empty{padding:28px 0;color:var(--muted)}
 .list{padding:0;margin:18px 0 0;list-style:none}.list li{padding:12px 0;border-top:1px solid var(--line)}.list h3{font-size:.98rem;line-height:1.5}.entry{display:flex;gap:14px;justify-content:space-between;align-items:center}.entry .actions{flex:none}.review-options{margin:.45em 0 .45em 1.35em;padding-left:.35em;font-size:.92rem}.review-options li{border:0;padding:1px 0}.review-note{color:#684c13;background:#faf4e5;padding:8px 12px;border-radius:9px;font-size:.89rem;margin-top:8px}.foot{margin-top:20px;color:var(--muted);font-size:.8rem}.foot details{margin-top:7px}.foot summary{cursor:pointer;width:fit-content}.foot p{margin:5px 0}.foot a{margin-right:10px}.notice{font-size:.85rem;margin-bottom:12px;color:var(--red)}
+.wrong-filters{margin-top:14px}.wrong-filters [aria-pressed="true"]{background:var(--pale);color:var(--pine);border-color:#8cb39d}.wrong-group{margin-top:20px}.wrong-group .list{margin-top:6px}.wrong-group h3{font-size:1rem}.wrong-group h4{margin:0;font-size:.98rem}
 @media(max-width:700px){.wrap{padding:16px 13px 24px}.top{margin-bottom:15px}.top .tag{display:none}.hero{padding:20px;border-radius:18px;margin-bottom:14px}.pulse{opacity:.24}.workspace{display:block}.rail{padding:11px;margin-bottom:12px}.rail h2{margin:2px 3px 6px}.nav{display:flex;flex-wrap:wrap;gap:5px}.rail button{width:auto;padding:5px 7px;min-height:33px;font-size:.79rem;margin:0}.divider{margin:8px 0}.panel{padding:17px 15px;border-radius:16px}.entry{align-items:start;flex-direction:column;gap:5px}}
 </style>
 </head>
@@ -61,6 +62,7 @@ const pending = bank.filter(q => !q.answer);
 const letters = 'ABCDE';
 const revealedAnswer = 'revealed';
 const storageKey = 'physiology-practice-3-7-wrong-v1';
+const answerViewsKey = 'physiology-practice-answer-views-v1';
 const practiceKey = 'physiology-practice-3-7-progress-v1';
 const byId = new Map(scored.map(q => [q.id,q]));
 const chapterQueues = {0:scored};
@@ -81,13 +83,18 @@ function storageNotice() {
   $('notice').hidden=false;
   $('notice').textContent='浏览器未能读取或保存本地记录，关闭页面前请留意当前进度和错题。';
 }
-let wrong = {};
+const wrong = {}, answerViews = {};
 try {
   const saved=JSON.parse(localStorage.getItem(storageKey) || '{}');
   for (const [id,n] of Object.entries(saved)) if (byId.has(id) && Number.isInteger(n) && n>0) wrong[id]=n;
+  const views=JSON.parse(localStorage.getItem(answerViewsKey) || '{}');
+  for (const [id,n] of Object.entries(views)) if (wrong[id] && Number.isInteger(n) && n>0 && n<=wrong[id]) answerViews[id]=n;
 } catch { storageNotice(); }
 function saveWrong() {
-  try { localStorage.setItem(storageKey,JSON.stringify(wrong)); }
+  try {
+    localStorage.setItem(storageKey,JSON.stringify(wrong));
+    localStorage.setItem(answerViewsKey,JSON.stringify(answerViews));
+  }
   catch { storageNotice(); }
 }
 let practice={last:null,lastRandom:false,chapters:{},random:{}};
@@ -99,7 +106,9 @@ try {
 } catch { storageNotice(); }
 let view='practice', currentChapter=0, randomPractice=false, queue=[], index=0, selected=null;
 let practiceAnswers={};
+let wrongFilter='all';
 function fetchWrong() { return scored.filter(q => wrong[q.id]); }
+function mistakes(id) { return wrong[id]-(answerViews[id] || 0); }
 function startRetry(list) {
   view='retry'; queue=list; index=0; selected=null;
   render();
@@ -167,7 +176,7 @@ function move(delta) {
   }
 }
 function remove(id) {
-  delete wrong[id]; saveWrong();
+  delete wrong[id]; delete answerViews[id]; saveWrong();
   if(view==='retry') {
     queue=queue.filter(q=>q.id!==id);
     index=Math.max(0, Math.min(index,queue.length-1));
@@ -186,6 +195,7 @@ function answer(choice) {
   }
   if(choice===revealedAnswer || letters[choice]!==q.answer) {
     wrong[q.id]=(wrong[q.id] || 0)+1;
+    if(choice===revealedAnswer) answerViews[q.id]=(answerViews[q.id] || 0)+1;
     saveWrong();
   }
   render(); $('answer-feedback').focus();
@@ -277,22 +287,57 @@ function renderQuiz(panel) {
   }
 }
 function renderWrong(panel) {
-  const list=fetchWrong();
-  panel.append(el('h2',null,'错题集'),el('p','small intro','共 '+list.length+' 道。答对后会继续保留，随时可以再练。'));
-  if (!list.length) {
+  const all=fetchWrong();
+  panel.append(el('h2',null,'错题集'),el('p','small intro','共 '+all.length+' 道。选一个章节，或集中练答错 3 次及以上的题。'));
+  if (!all.length) {
     panel.append(el('p','empty','还没有错题。答错或直接看答案的题目会自动出现在这里。'),
       button('去做题',()=>continuePractice(),'btn primary'));
     return;
   }
-  const ctr=el('div','controls');ctr.append(button('重练全部错题',()=>startRetry(list),'btn primary'));
-  const rows=el('ul','list');
-  for(const q of list) {
-    const row=el('li','entry'), label=el('div'), actions=el('div','actions');
-    label.append(el('p','small',info(q)+' · 记入 '+wrong[q.id]+' 次'),el('h3',null,q.stem));
-    actions.append(button('练这一题',()=>startRetry([q])),button('移出错题集',()=>remove(q.id),'btn del'));
-    row.append(label,actions);rows.append(row);
+  const frequent=all.filter(q=>mistakes(q.id)>=3);
+  const filters=el('nav','actions wrong-filters');
+  filters.setAttribute('aria-label','筛选错题');
+  function filter(key,label,count) {
+    const b=button(label+'（'+count+'）',()=>{
+      wrongFilter=key;
+      render();
+      document.querySelector('.wrong-filters [aria-pressed="true"]')?.focus();
+    });
+    b.setAttribute('aria-pressed',key===wrongFilter);
+    filters.append(b);
   }
-  panel.append(ctr,rows);
+  filter('all','全部错题',all.length);
+  filter('frequent','错 3 次及以上',frequent.length);
+  const numbers=Object.keys(chapters).map(Number);
+  for (const ch of numbers) {
+    const count=all.filter(q=>q.chapter===ch).length;
+    if (count || wrongFilter===ch) filter(ch,'第 '+ch+' 章 · '+chapters[ch],count);
+  }
+  panel.append(filters);
+  const list=wrongFilter==='all'?all:wrongFilter==='frequent'?frequent:all.filter(q=>q.chapter===wrongFilter);
+  if (!list.length) {
+    panel.append(el('p','empty',wrongFilter==='frequent'?'还没有答错 3 次及以上的题。':'本章还没有错题。'));
+    return;
+  }
+  const label=wrongFilter==='all'?'重练全部错题':wrongFilter==='frequent'?'重练高频错题':'重练本章错题';
+  const ctr=el('div','controls');
+  ctr.append(button(label+'（'+list.length+'）',()=>startRetry(list),'btn primary'));
+  panel.append(ctr);
+  for (const ch of numbers) {
+    const group=list.filter(q=>q.chapter===ch).sort((a,b)=>a.number-b.number);
+    if (!group.length) continue;
+    const section=el('section','wrong-group');
+    const rows=el('ul','list');
+    section.append(el('h3',null,'第 '+ch+' 章 · '+chapters[ch]+'（'+group.length+' 道）'),rows);
+    for (const q of group) {
+      const row=el('li','entry'), detail=el('div'), actions=el('div','actions');
+      const viewed=answerViews[q.id]?' · 看答案 '+answerViews[q.id]+' 次':'';
+      detail.append(el('p','small','原题 '+q.number+' · 答错 '+mistakes(q.id)+' 次'+viewed),el('h4',null,q.stem));
+      actions.append(button('练这一题',()=>startRetry([q])),button('移出错题集',()=>remove(q.id),'btn del'));
+      row.append(detail,actions);rows.append(row);
+    }
+    panel.append(section);
+  }
 }
 function renderReview(panel) {
   panel.append(el('h2',null,'待核题'),el('p','small intro','保留原题与选项。因题干或选项存在歧义，这些题不自动判分。'));
